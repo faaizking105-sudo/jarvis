@@ -11,6 +11,11 @@ jobs:
           java-version: 17
       - run: |
           sed -e 's/"morningEndHour": 13/"morningEndHour": 5/' -e 's/"currency": "\$"/"currency": "₹"/' app/src/main/assets/config.example.json > app/src/main/assets/config.json
+      # The same signing key each build, so a new APK installs over the old one.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
       - run: bash gradlew test assembleDebug
       - uses: actions/upload-artifact@v4
         with:

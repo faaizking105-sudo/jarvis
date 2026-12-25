@@ -305,7 +305,7 @@ class HomeActivity : Activity() {
             }
             info.addView(link)
             thread {
-                val up = Bridge(cfg.bridgeUrl).isUp()
+                val up = Brain(this@HomeActivity).ready || Bridge(cfg.bridgeUrl).isUp()
                 runOnUiThread {
                     linkUp = up
                     link.text = if (up) "LINK: ON" else "LINK: OFF"

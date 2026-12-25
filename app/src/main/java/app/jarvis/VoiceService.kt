@@ -405,7 +405,7 @@ class VoiceService : Service() {
         if (text.isEmpty()) return speak("I did not hear anything, sir.")
         jarvis.say(ChatLine("me", null, text))
         val day = if (Regex("""\byarin\b""").containsMatchIn(normalize(text))) store.todayDate.plusDays(1) else store.todayDate
-        if (!bridgeUp) return speak(jarvis.planOffline(day, text))
+        if (!bridgeUp && !Brain(this).ready) return speak(jarvis.planOffline(day, text))
         jarvis.ask(
             "Here is my hourly plan: $text", shown = false,
             onReply = { reply, _ -> speak(reply) },

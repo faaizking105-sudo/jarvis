@@ -1,10 +1,12 @@
 package app.jarvis
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.inputmethod.EditorInfo
@@ -45,7 +47,7 @@ class ChatActivity : Activity() {
     private val poll = object : Runnable {
         override fun run() {
             thread {
-                val up = bridge.isUp()
+                val up = Brain(this@ChatActivity).ready || bridge.isUp()
                 if (up) jarvis.pullNews()
                 runOnUiThread { setOnline(up) }
             }
@@ -290,7 +292,11 @@ class ChatActivity : Activity() {
             val m = input.text.toString().trim()
             if (m.isEmpty()) return
             input.setText("")
-            if (online == false) {
+            val brain = Brain(this)
+            // A key is saved, never shown in the chat or kept with it.
+            if (normalize(m) == "api key") return askForKey()
+            if (Brain.looksLikeKey(m)) return saveKey(m)
+            if (online == false && !brain.ready) {
                 say(ChatLine("me", null, m))
                 jarvis.offline(m)
             } else {
@@ -302,6 +308,27 @@ class ChatActivity : Activity() {
         row.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(chip("Send") { send() }, LinearLayout.LayoutParams(dp(72), -2).apply { leftMargin = dp(6) })
         composer.addView(row)
+    }
+
+    private fun askForKey() {
+        val box = field("Paste your API key").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this)
+            .setTitle("API key (Gemini or Claude)")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ -> saveKey(box.text.toString()) }
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Remove key") { _, _ -> saveKey("") }
+            .show()
+    }
+
+    private fun saveKey(key: String) {
+        Brain(this).key = key
+        say(ChatLine("jarvis", "positive", if (key.isBlank()) "The key is removed, sir." else "Key saved on this device, sir."))
+        // The poll checks the link again at once.
+        main.removeCallbacks(poll)
+        main.post(poll)
     }
 
     private fun showButtons() {

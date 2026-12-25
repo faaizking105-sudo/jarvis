@@ -63,9 +63,14 @@ class Bridge(private val base: String) {
     }
 
     /** The bridge has already filtered these; anything unknown here is still ignored. */
-    private fun actions(a: JSONArray?): List<Action> = List(a?.length() ?: 0) { a!!.getJSONObject(it) }.mapNotNull { o ->
+    internal fun actions(a: JSONArray?): List<Action> = List(a?.length() ?: 0) { a!!.getJSONObject(it) }.mapNotNull { o ->
         val text = o.optString("text")
         when (o.optString("type")) {
+            "open_app" -> o.optString("name").ifBlank { null }?.let { Action.OpenApp(it) }
+            "web_search" -> o.optString("query").ifBlank { null }?.let { Action.WebSearch(it) }
+            "open_url" -> o.optString("url").takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { Action.OpenUrl(it) }
+            "call" -> o.optString("number").filter { it.isDigit() || it == '+' }.ifEmpty { null }?.let { Action.Dial(it) }
+            "send_text" -> text.ifBlank { null }?.let { Action.SendText(it) }
             "add_todo" -> Action.AddTodo(text, o.optString("date").ifEmpty { null })
             "edit_todo" -> Action.EditTodo(text, o.optString("new_text"))
             "move_todo" -> Action.MoveTodo(text, o.optString("date"))

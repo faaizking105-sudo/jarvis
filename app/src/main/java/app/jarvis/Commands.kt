@@ -10,6 +10,14 @@ import java.time.temporal.ChronoUnit
 /** What Jarvis may do on the phone, and how spoken words become that. No Android here: runs under plain JUnit. */
 
 sealed class Action {
+    /** Another app on the device, by the name under its icon. */
+    data class OpenApp(val name: String) : Action()
+    data class WebSearch(val query: String) : Action()
+    data class OpenUrl(val url: String) : Action()
+    /** Opens the dialer with the number filled in; the user presses call. */
+    data class Dial(val number: String) : Action()
+    /** Opens the share sheet with the text; the user picks who and presses send. */
+    data class SendText(val text: String) : Action()
     /** On [date] (yyyy-MM-dd); null means today. */
     data class AddTodo(val text: String, val date: String? = null) : Action()
     data class EditTodo(val text: String, val newText: String) : Action()
@@ -309,6 +317,19 @@ private val CAPTURE = Regex(
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
 )
 
+private val OPEN_APP = Regex("""^(?:please\s+)?(?:open|launch)\s+(?:the\s+|my\s+)?(.+?)(?:\s+app)?(?:\s+please)?$""")
+private val SEARCH = Regex("""^(?:please\s+)?(?:search(?:\s+the\s+web)?\s+for|search|google)\s+(.+)$""")
+
+/** The app meant by a spoken name, out of [labels]: an exact name first, then a single close one. */
+fun pickApp(name: String, labels: List<String>): String? {
+    fun key(s: String) = normalize(s).filter { it.isLetterOrDigit() }
+    val q = key(name)
+    if (q.isEmpty()) return null
+    return labels.firstOrNull { key(it) == q }
+        ?: labels.filter { key(it).startsWith(q) }.minByOrNull { it.length }
+        ?: labels.filter { key(it).contains(q) }.minByOrNull { it.length }
+}
+
 /** The fixed sentences that work with the PC off. Anything else needs Claude and gets null. */
 fun parseCommand(spoken: String, today: LocalDate = LocalDate.now(), now: LocalDateTime? = null): Action? {
     val text = withoutWakeWord(spoken).trimEnd('.', '!', '?', ',', ' ')
@@ -322,6 +343,8 @@ fun parseCommand(spoken: String, today: LocalDate = LocalDate.now(), now: LocalD
         if (body.isNotEmpty()) return Action.Capture(if (m.groupValues[2].isNotEmpty()) "note" else "idea", body)
     }
     fun cut(m: MatchResult, g: Int) = text.substring(m.groups[g]!!.range).trim()
+    OPEN_APP.find(n)?.let { return Action.OpenApp(cut(it, 1)) }
+    SEARCH.find(n)?.let { return Action.WebSearch(cut(it, 1)) }
     EDIT.find(n)?.let { m -> return if (m.groups[1] != null) Action.EditTodo(taskName(cut(m, 1)), cut(m, 2)) else Action.EditTodo(taskName(cut(m, 3)), cut(m, 4)) }
     MOVE.find(n)?.let { m -> dayNamed(m.groupValues[2], today)?.let { return Action.MoveTodo(taskName(cut(m, 1)), it.toString()) } }
     ADD_ON_DAY_FIRST.find(n)?.let { m -> dayNamed(m.groupValues[1], today)?.let { return Action.AddTodo(taskName(cut(m, 2)), it.toString()) } }
@@ -400,6 +423,11 @@ fun alarmSlot(now: Long, nextFree: Long, gap: Long = ALARM_GAP_MS): Pair<Long, L
 
 /** What he says after a command done without Claude. */
 fun confirmation(a: Action): String = when (a) {
+    is Action.OpenApp -> "Opening ${a.name}, sir."
+    is Action.WebSearch -> "Searching for ${a.query}, sir."
+    is Action.OpenUrl -> "Opening the page, sir."
+    is Action.Dial -> "The number is ready to call, sir."
+    is Action.SendText -> "Choose who to send it to, sir."
     is Action.AddTodo -> "\"${a.text}\" added to ${if (a.date == null) "the list" else a.date}, sir."
     is Action.EditTodo -> "Changed it to \"${a.newText}\", sir."
     is Action.MoveTodo -> "Moved it to ${a.date}, sir."

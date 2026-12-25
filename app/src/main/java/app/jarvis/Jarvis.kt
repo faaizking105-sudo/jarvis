@@ -3,6 +3,7 @@ package app.jarvis
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -45,6 +46,11 @@ class Jarvis(context: Context) {
     private val store = Store(ctx)
     private val bridge = Bridge(cfg.bridgeUrl)
     private val main = Handler(Looper.getMainLooper())
+    private val brain = Brain(ctx)
+
+    /** The API when a key is saved and no bridge is set up, otherwise the bridge. */
+    private fun think(message: String, about: String, session: String): Reply =
+        if (brain.ready) brain.chat(message, about, session) else bridge.chat(message, about, session)
 
     /** Uptime at which the clock app is ready for the next alarm of a batch. */
     private var alarmsFreeAt = 0L
@@ -96,8 +102,17 @@ class Jarvis(context: Context) {
         if (shown) say(ChatLine("me", null, message), session)
         val about = context()
         thread {
-            val r = runCatching { bridge.syncJournal(store); bridge.chat(message, about, session) }.getOrNull()
+            val result = runCatching {
+                if (!brain.ready) bridge.syncJournal(store)
+                think(message, about, session)
+            }
+            val r = result.getOrNull()
             main.post {
+                val refused = result.exceptionOrNull() as? ApiError
+                if (refused != null) {
+                    say(ChatLine("jarvis", "caution", refused.message.orEmpty()), session)
+                    return@post onReply(refused.message.orEmpty(), emptyList())
+                }
                 if (r == null) return@post unreachable()
                 val failures = r.actions.mapNotNull(::perform)
                 // Claude writes its reply before anything has run; a failure outranks what it claimed.
@@ -124,6 +139,11 @@ class Jarvis(context: Context) {
 
     /** Does one thing Jarvis was asked to do; returns what to tell the user if it couldn't be done. */
     fun perform(a: Action): String? = when (a) {
+        is Action.OpenApp -> openApp(a.name)
+        is Action.WebSearch -> start(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(a.query))))
+        is Action.OpenUrl -> start(Intent(Intent.ACTION_VIEW, Uri.parse(a.url)))
+        is Action.Dial -> start(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(a.number))))
+        is Action.SendText -> start(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, a.text), "Send with"))
         is Action.AddTodo -> {
             val date = a.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: store.todayDate
             if (store.addOn(date, a.text)) { Live.tasksChanged(); null } else "$date is in the past, sir; I did not add it."
@@ -251,6 +271,22 @@ class Jarvis(context: Context) {
         }
     }
 
+    private fun openApp(name: String): String? {
+        val pm = ctx.packageManager
+        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .associateBy { it.loadLabel(pm).toString() }
+        val label = pickApp(name, apps.keys.toList()) ?: return "I could not find an app called $name, sir."
+        val intent = pm.getLaunchIntentForPackage(apps.getValue(label).activityInfo.packageName) ?: return "$label cannot be opened, sir."
+        return start(intent)
+    }
+
+    private fun start(intent: Intent): String? = try {
+        ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        null
+    } catch (e: ActivityNotFoundException) {
+        "Nothing on this device can do that, sir."
+    }
+
     /** What the bridge has to say that isn't an answer, like a finished feature request. */
     fun pullNews() {
         val news = runCatching { bridge.news() }.getOrNull().orEmpty()
@@ -294,7 +330,7 @@ class Jarvis(context: Context) {
                     "If anything is missing or misplaced compared with what I said, fix that day's plan with set_schedule; keep any changes I made later in the hourly plan in the context. " +
                     "If everything is right, leave the plan alone. Answer in one sentence."
                 val session = store.activeChat().id
-            val r = runCatching { bridge.chat(message, context(), session) }.getOrNull() ?: return
+            val r = runCatching { think(message, context(), session) }.getOrNull() ?: return
                 store.dropPendingPlan(p)
                 main.post {
                     val failures = r.actions.mapNotNull(::perform)
@@ -317,7 +353,7 @@ class Jarvis(context: Context) {
                 "log_day if I was telling you about my day; set it if it is a reminder or an alarm whose time has not passed. If it is a question or chat, answer briefly now. " +
                 "Say what you did in one sentence, and mention that this was said while offline."
             val session = store.activeChat().id
-            val r = runCatching { bridge.chat(message, context(), session) }.getOrNull() ?: return
+            val r = runCatching { think(message, context(), session) }.getOrNull() ?: return
             store.dropSaid(p)
             main.post {
                 val failures = r.actions.mapNotNull(::perform)
