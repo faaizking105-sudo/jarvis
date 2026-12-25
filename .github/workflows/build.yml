@@ -1,5 +1,7 @@
 name: Build APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,3 +23,11 @@ jobs:
         with:
           name: jarvis-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      # A direct download link, so the tablet needs no zip.
+      - if: github.ref_name == 'assistant'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Jarvis.apk
+          gh release view tablet || gh release create tablet --target "$GITHUB_SHA" --title "Jarvis for tablet" --notes "Latest build from the assistant branch."
+          gh release upload tablet Jarvis.apk --clobber
